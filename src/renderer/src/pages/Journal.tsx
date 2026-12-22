@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'r
 import { addDays, format, parseISO } from 'date-fns'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import '@fontsource/caveat/600.css'
+import PageFlip from '@/components/PageFlip'
+import InkArea from '@/components/InkArea'
 import { useCtrlN, useItems } from '@/items'
 
 type Entry = { id: string; title: string; date: string; text: string; mood: string; photos: string[]; created: string }
@@ -13,7 +15,8 @@ export default function Journal() {
   const { items, save, remove, error, ready } = useItems<Entry>('journal')
   const [at, setAt] = useState({ id: `day-${key(new Date())}`, sheet: 0 })
   const [asked, setAsked] = useState('')
-  const [turn, setTurn] = useState('')
+  const [flip, setFlip] = useState<{ from: { entry: Entry; sheet: number }; dir: number; width: number; n: number } | null>(null)
+  const rightPage = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [problem, setProblem] = useState('')
   const [undo, setUndo] = useState<{ id: string; name: string } | null>(null)
@@ -36,8 +39,9 @@ export default function Journal() {
 
   const open = (i: number) => {
     const s = sheets[i]
-    if (!s || i === index) return
-    setTurn(i > index ? 'turn-next' : 'turn-prev')
+    if (!s || i === index || flip) return
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      setFlip({ from: { entry, sheet }, dir: i > index ? 1 : -1, width: rightPage.current!.offsetWidth, n: Date.now() })
     setAt({ id: s.entry.id, sheet: s.sheet })
   }
   const jump = (date: string) => {
@@ -77,21 +81,46 @@ export default function Journal() {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  const photoPage = (photos: string[]) => (
-    <article className="leaf flex flex-col gap-2" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
-      <div className={`grid min-h-0 flex-1 gap-3 ${photos.length > 2 ? 'grid-cols-2' : ''} ${photos.length > 1 ? 'grid-rows-2' : 'grid-rows-1'}`}>
-        {photos.map((p, i) => (
-          <figure key={p} className={`group relative m-0 min-h-0 bg-white p-2 shadow-lg ${photos.length === 3 && i === 0 ? 'col-span-2' : ''}`}>
-            <img src={`paths-media://media/${p}`} alt="Journal photo" className="size-full object-contain" />
-            <button aria-label="Remove photo" className="absolute top-1 right-1 size-6 rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 focus:opacity-100"
-              onClick={() => { setUndo({ id: entry.id, name: p }); change({ ...entry, photos: entry.photos.filter((x) => x !== p) }) }}>×</button>
-          </figure>
-        ))}
+  type Sheet = { entry: Entry; sheet: number }
+  const photoPage = (side: string, photos: string[], live: boolean) => (
+    <article className={`leaf ${side} flex flex-col gap-2`} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+      <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-3">
+        {photos.map((p) => {
+          // A steady tilt and nudge per photo, as if glued in by hand
+          const n = [...p.slice(0, 8)].reduce((a, c) => a + c.charCodeAt(0) * 7, 0)
+          return (
+            <div key={p} className="grid min-h-0 place-items-center">
+              <figure className="print group" style={{ transform: `rotate(${(n % 11) - 5}deg) translate(${(n % 7) - 3}px, ${(n % 5) - 2}px)` }}>
+                <img src={`paths-media://media/${p}`} alt="Journal photo" />
+                {live && <button aria-label="Remove photo" className="absolute -top-2 -right-2 size-6 rounded-full bg-black/70 text-white opacity-0 group-hover:opacity-100 focus:opacity-100"
+                  onClick={() => { setUndo({ id: entry.id, name: p }); change({ ...entry, photos: entry.photos.filter((x) => x !== p) }) }}>×</button>}
+              </figure>
+            </div>
+          )
+        })}
       </div>
       <label className="cursor-pointer text-center opacity-70">+ Add or drop photos
-        <input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.gif" className="sr-only" disabled={!ready} onChange={pick} /></label>
+        {live && <input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.gif" className="sr-only" disabled={!ready} onChange={pick} />}</label>
     </article>
   )
+  const leftPage = ({ entry: e, sheet: n }: Sheet, live: boolean) =>
+    photoPage('leaf-l', n === 0 ? e.photos.slice(0, 4) : e.photos.slice(n * 8 - 4, n * 8), live)
+  const writingPage = ({ entry: e, sheet: n }: Sheet, live: boolean) => n > 0 ? photoPage('leaf-r', e.photos.slice(n * 8, n * 8 + 4), live) : (
+    <article className="leaf leaf-r flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="hand">{format(parseISO(e.date), 'EEEE, d MMMM yyyy')}</span>
+        <select aria-label="Mood" className="bg-transparent" disabled={!ready} value={e.mood} onChange={(ev) => change({ ...e, mood: ev.target.value })}>
+          <option value="">Mood</option>{MOODS.map((m) => <option key={m}>{m}</option>)}
+        </select>
+      </div>
+      {e.title && <strong className="hand">{e.title}</strong>}
+      {live ? <InkArea aria-label="Journal page" placeholder="Write here…" readOnly={!ready} maxLength={50000} value={e.text}
+        onChange={(ev) => change({ ...e, text: ev.target.value })} />
+        : <div className="hand min-h-0 flex-1 overflow-hidden whitespace-pre-wrap break-words">{e.text}</div>}
+    </article>
+  )
+  const now = { entry, sheet }
+  const under = { left: flip && flip.dir > 0 ? flip.from : now, right: flip && flip.dir < 0 ? flip.from : now }
   const written = entries.filter((e) => items.includes(e) && `${e.date} ${e.title} ${e.text}`.toLowerCase().includes(query.toLowerCase()))
 
   return (
@@ -102,21 +131,13 @@ export default function Journal() {
         <input className="field !w-56" placeholder="Search pages" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       {(error || problem) && <p role="alert" className="text-(--cb-down)">{error || problem}</p>}
-      <div key={`${entry.id} ${sheet}`} className={`book ${turn}`}>
-        {photoPage(sheet === 0 ? entry.photos.slice(0, 4) : entry.photos.slice(sheet * 8 - 4, sheet * 8))}
-        {sheet === 0 ? (
-          <article className="leaf flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="hand">{format(parseISO(entry.date), 'EEEE, d MMMM yyyy')}</span>
-              <select aria-label="Mood" className="bg-transparent" disabled={!ready} value={entry.mood} onChange={(e) => change({ ...entry, mood: e.target.value })}>
-                <option value="">Mood</option>{MOODS.map((m) => <option key={m}>{m}</option>)}
-              </select>
-            </div>
-            {entry.title && <strong className="hand">{entry.title}</strong>}
-            <textarea aria-label="Journal page" className="hand min-h-0 flex-1 resize-none bg-transparent outline-none" placeholder="Write here…"
-              readOnly={!ready} maxLength={50000} value={entry.text} onChange={(e) => change({ ...entry, text: e.target.value })} />
-          </article>
-        ) : photoPage(entry.photos.slice(sheet * 8, sheet * 8 + 4))}
+      <div className="book">
+        <div key={`l ${under.left.entry.id} ${under.left.sheet}`}>{leftPage(under.left, !flip)}</div>
+        <div key="right" ref={rightPage} className="spine">
+          <div key={`${under.right.entry.id} ${under.right.sheet}`}>{writingPage(under.right, !flip)}</div>
+          {flip && <PageFlip key={flip.n} width={flip.width} reverse={flip.dir < 0} onDone={() => setFlip(null)}
+            front={writingPage(flip.dir > 0 ? flip.from : now, false)} back={leftPage(flip.dir > 0 ? now : flip.from, false)} />}
+        </div>
       </div>
       <div className="flex items-center justify-center gap-3">
         <button className="chip" aria-label="Previous page" disabled={index === 0} onClick={() => open(index - 1)}><ChevronLeft size={16} /></button>
