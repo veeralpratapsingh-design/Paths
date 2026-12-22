@@ -23,7 +23,7 @@ export default function InkArea(props: TextareaHTMLAttributes<HTMLTextAreaElemen
 
   return (
     <div className="relative min-h-0 flex-1">
-      <textarea {...props} ref={area} className="hand ruled size-full resize-none bg-transparent p-0 caret-transparent outline-none"
+      <textarea {...props} ref={area} className="hand size-full resize-none bg-transparent p-0 caret-transparent outline-none"
         onSelect={place} onKeyUp={place} onClick={place} onScroll={place} onFocus={place} onBlur={() => setCaret(null)} />
       {caret && <span className="ink" style={{ transform: `translate(${caret.x}px, ${caret.y}px)`, height: caret.h }}><i key={caret.n} /></span>}
     </div>

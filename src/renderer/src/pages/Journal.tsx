@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { addDays, format, parseISO } from 'date-fns'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import '@fontsource/caveat/600.css'
 import '@fontsource/caveat/700.css'
 import PageFlip from '@/components/PageFlip'
@@ -13,9 +13,9 @@ const SPOTS = [
   [[10, 6, 80, 70]],
   [[0, 0, 76, 50], [24, 50, 76, 50]],
   [[0, 0, 52, 50], [48, 3, 52, 50], [13, 51, 74, 49]],
-  [[0, 0, 51, 50], [49, 2, 51, 50], [0, 50, 51, 50], [49, 49, 51, 50]],
-  [[0, 0, 52, 36], [48, 3, 52, 36], [22, 32, 56, 37], [0, 64, 52, 36], [48, 63, 52, 36]]
+  [[0, 0, 51, 50], [49, 2, 51, 50], [0, 50, 51, 50], [49, 49, 51, 50]]
 ]
+const GLUE = ['206 112 118', '112 160 140', '120 148 200', '214 164 72', '160 128 188', '222 136 96']
 const RATIOS = new Map<string, number>() // width / height of each loaded photo
 const MOODS = ['😄 Great', '🙂 Good', '😐 Okay', '😔 Low', '😣 Rough']
 const key = (d: Date) => format(d, 'yyyy-MM-dd')
@@ -40,10 +40,10 @@ export default function Journal() {
   wanted.push(key(addDays(parseISO(last), 1)))
   const entries = [...items, ...[...new Set(wanted)].filter((d) => !dates.has(d)).map(blank)]
     .sort((a, b) => `${a.date} ${a.created}`.localeCompare(`${b.date} ${b.created}`))
-  // Every spread has up to 5 photos on the left and writing on the right
+  // Every spread has up to 4 photos on the left and writing on the right
   const sheets = entries.flatMap((entry) => {
     const written = (entry.more ?? []).reduce((n, t, i) => (t ? i + 2 : n), 1)
-    return Array.from({ length: Math.max(written, Math.ceil(entry.photos.length / 5)) }, (_, sheet) => ({ entry, sheet }))
+    return Array.from({ length: Math.max(written, Math.ceil(entry.photos.length / 4)) }, (_, sheet) => ({ entry, sheet }))
   })
   let index = sheets.findIndex((s) => s.entry.id === at.id && s.sheet === at.sheet)
   if (index < 0) index = Math.max(0, sheets.findIndex((s) => s.entry.id === at.id))
@@ -79,7 +79,7 @@ export default function Journal() {
     // Re-read the page, so text typed while the photos were saving is kept
     const now = latest.current.find((i) => i.id === target.id) ?? target
     change({ ...now, photos: [...now.photos, ...names] })
-    setAt({ id: now.id, sheet: Math.ceil((now.photos.length + names.length) / 5) - 1 })
+    setAt({ id: now.id, sheet: Math.ceil((now.photos.length + names.length) / 4) - 1 })
   }
   const pick = (e: ChangeEvent<HTMLInputElement>) => { addPhotos(entry, Array.from(e.target.files ?? [])); e.target.value = '' }
   const drop = (e: DragEvent) => { e.preventDefault(); if (ready) addPhotos(entry, Array.from(e.dataTransfer.files)) }
@@ -96,7 +96,7 @@ export default function Journal() {
 
   type Sheet = { entry: Entry; sheet: number }
   const photoPage = (side: string, photos: string[], live: boolean) => (
-    <article className={`leaf ${side} flex flex-col gap-2`} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+    <article className={`leaf ${side} flex flex-col`} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
       <div className="relative min-h-0 flex-1">
         {photos.map((p, i) => {
           const [left, top, width, height] = SPOTS[photos.length - 1][i]
@@ -104,7 +104,7 @@ export default function Journal() {
           const n = [...p.slice(0, 8)].reduce((a, c) => a + c.charCodeAt(0) * 7, 0)
           return (
             <div key={p} className="spot" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }}>
-              <figure className="print group" style={{ transform: `rotate(${(n % 11) - 5}deg)`, ['--r' as string]: RATIOS.get(p) ?? 1 }}>
+              <figure className="print group" style={{ transform: `rotate(${(n % 11) - 5}deg)`, ['--r' as string]: RATIOS.get(p) ?? 1, ['--glue' as string]: GLUE[n % GLUE.length] }}>
                 <img src={`paths-media://media/${p}`} alt="Journal photo" draggable={false}
                   onLoad={(ev) => { const img = ev.currentTarget, r = img.naturalWidth / img.naturalHeight; RATIOS.set(p, r); img.parentElement!.style.setProperty('--r', String(r)) }} />
                 {live && <button aria-label="Remove photo" className="absolute -top-2 -right-2 size-6 rounded-full bg-black/70 text-white opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -114,11 +114,13 @@ export default function Journal() {
           )
         })}
       </div>
-      <label className="cursor-pointer text-center opacity-70">+ Add or drop photos
-        {live && <input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.gif" className="sr-only" disabled={!ready} onChange={pick} />}</label>
+      <label title="Add photos" className="absolute top-2 left-2 z-10 grid size-7 cursor-pointer place-items-center rounded-full opacity-60 hover:bg-black/10 hover:opacity-100 focus-within:opacity-100">
+        <Plus size={18} />
+        {live && <input type="file" multiple aria-label="Add photos" accept=".jpg,.jpeg,.png,.webp,.gif" className="sr-only" disabled={!ready} onChange={pick} />}
+      </label>
     </article>
   )
-  const leftPage = ({ entry: e, sheet: n }: Sheet, live: boolean) => photoPage('leaf-l', e.photos.slice(n * 5, n * 5 + 5), live)
+  const leftPage = ({ entry: e, sheet: n }: Sheet, live: boolean) => photoPage('leaf-l', e.photos.slice(n * 4, n * 4 + 4), live)
   const writingPage = ({ entry: e, sheet: n }: Sheet, live: boolean) => {
     const text = n === 0 ? e.text : e.more?.[n - 1] ?? ''
     const write = (value: string) => change(n === 0 ? { ...e, text: value }
@@ -133,7 +135,7 @@ export default function Journal() {
         </div>
         {n === 0 && e.title && <strong className="hand">{e.title}</strong>}
         {live ? <InkArea aria-label="Journal page" placeholder="Write here…" readOnly={!ready} maxLength={30000} value={text} onChange={(ev) => write(ev.target.value)} />
-          : <div className="hand ruled min-h-0 flex-1 overflow-hidden whitespace-pre-wrap break-words">{text}</div>}
+          : <div className="hand min-h-0 flex-1 overflow-hidden whitespace-pre-wrap break-words">{text}</div>}
       </article>
     )
   }
