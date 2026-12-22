@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { addDays, format, parseISO } from 'date-fns'
-import { ChevronLeft, ChevronRight, Plus, Lock, LockOpen } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus, Lock, LockOpen, RotateCw } from 'lucide-react'
 import '@fontsource/caveat/600.css'
 import '@fontsource/caveat/700.css'
 import PageFlip from '@/components/PageFlip'
 import InkArea from '@/components/InkArea'
 import { useCtrlN, useItems } from '@/items'
 
-type Entry = { id: string; title: string; date: string; text: string; mood: string; photos: string[]; more?: string[]; spots?: Record<string, number[]>; locked?: string[]; created: string }
+type Entry = { id: string; title: string; date: string; text: string; mood: string; photos: string[]; more?: string[]; spots?: Record<string, number[]>; locked?: string[]; angles?: Record<string, number>; created: string }
 // Where prints sit for 1 to 4 photos: left, top, width, height in % of the page
 const SPOTS = [
   [[10, 6, 80, 70]],
@@ -17,6 +17,17 @@ const SPOTS = [
 ]
 const GLUE = ['206 112 118', '112 160 140', '120 148 200', '214 164 72', '160 128 188', '222 136 96']
 const RATIOS = new Map<string, number>() // width / height of each loaded photo
+const CACHE = new Map<string, HTMLImageElement>() // photos of nearby pages, ready before a turn
+
+function preload(name: string) {
+  if (CACHE.has(name)) return
+  const img = new Image()
+  img.onload = () => RATIOS.set(name, img.naturalWidth / img.naturalHeight)
+  img.src = `paths-media://media/${name}`
+  img.decode().catch(() => CACHE.delete(name))
+  CACHE.set(name, img)
+  if (CACHE.size > 24) CACHE.delete(CACHE.keys().next().value!)
+}
 const MOODS = ['😄 Great', '🙂 Good', '😐 Okay', '😔 Low', '😣 Rough']
 const key = (d: Date) => format(d, 'yyyy-MM-dd')
 const blank = (date: string): Entry => ({ id: `day-${date}`, title: '', date, text: '', mood: '', photos: [], created: new Date().toISOString() })
@@ -25,7 +36,7 @@ export default function Journal() {
   const { items, save, remove, error, ready } = useItems<Entry>('journal')
   const [at, setAt] = useState({ id: `day-${key(new Date())}`, date: key(new Date()), sheet: 0 })
   const [asked, setAsked] = useState('')
-  const [flip, setFlip] = useState<{ from: { entry: Entry; sheet: number }; dir: number; width: number; n: number } | null>(null)
+  const [flip, setFlip] = useState<{ from: { entry: Entry; sheet: number }; dir: number; width: number; n: number; landed?: boolean } | null>(null)
   const rightPage = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [problem, setProblem] = useState('')
@@ -51,7 +62,7 @@ export default function Journal() {
 
   const open = (i: number) => {
     const s = sheets[i]
-    if (!s || i === index) return
+    if (!s || i === index || flip) return
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
       setFlip({ from: { entry, sheet }, dir: i > index ? 1 : -1, width: rightPage.current!.offsetWidth, n: Date.now() })
     setAt({ id: s.entry.id, date: s.entry.date, sheet: s.sheet })
@@ -86,7 +97,7 @@ export default function Journal() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input, textarea, select')) return
+      if ((e.target as HTMLElement).closest('input, textarea, select, figure')) return
       if (e.key === 'ArrowLeft') open(index - 1)
       if (e.key === 'ArrowRight') open(index + 1)
     }
@@ -118,6 +129,34 @@ export default function Journal() {
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onUp)
   }
+  const [spin, setSpin] = useState<{ name: string; angle: number } | null>(null)
+  function rotate(ev: React.PointerEvent<HTMLElement>, target: Entry, name: string, angle: number) {
+    if (ev.button !== 0) return
+    ev.preventDefault()
+    ev.stopPropagation()
+    const box = ev.currentTarget.parentElement!.getBoundingClientRect()
+    const cx = box.left + box.width / 2, cy = box.top + box.height / 2
+    const at = (p: { clientX: number; clientY: number }) => (Math.atan2(p.clientY - cy, p.clientX - cx) * 180) / Math.PI
+    const from = at(ev)
+    let next: number | null = null
+    const onMove = (m: PointerEvent) => {
+      const raw = Math.round(angle + at(m) - from)
+      const square = Math.round(raw / 90) * 90
+      next = ((Math.abs(raw - square) <= 3 ? square : raw) + 360) % 360
+      setSpin({ name, angle: next })
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      const now = latest.current.find((i) => i.id === target.id) ?? target
+      if (next !== null) change({ ...now, angles: { ...now.angles, [name]: next } })
+      setSpin(null)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
   type Sheet = { entry: Entry; sheet: number }
   const photoPage = (side: string, entry_: Entry, photos: string[], live: boolean) => (
     <article className={`leaf ${side} flex flex-col`} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
@@ -128,12 +167,23 @@ export default function Journal() {
           const locked = !!entry_.locked?.includes(p)
           // A steady tilt and nudge per photo, as if glued in by hand
           const n = [...p.slice(0, 8)].reduce((a, c) => a + c.charCodeAt(0) * 7, 0)
+          const angle = (spin?.name === p ? spin.angle : entry_.angles?.[p]) ?? (n % 11) - 5
           return (
-            <div key={p} className="spot" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%`, zIndex: drag?.name === p ? 5 : undefined }}>
+            <div key={p} className="spot" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%`, zIndex: drag?.name === p || spin?.name === p ? 5 : undefined }}>
               <figure className={`print group ${live && !locked ? 'movable' : ''}`} data-move={live && !locked ? '' : undefined}
-                onPointerDown={live && !locked ? (ev) => move(ev, entry_, p, spot) : undefined} style={{ transform: `rotate(${(n % 11) - 5}deg)`, ['--r' as string]: RATIOS.get(p) ?? 1, ['--glue' as string]: GLUE[n % GLUE.length] }}>
-                <img src={`paths-media://media/${p}`} alt="Journal photo" draggable={false}
+                onPointerDown={live && !locked ? (ev) => move(ev, entry_, p, spot) : undefined} style={{ transform: `rotate(${angle}deg)`, ['--r' as string]: RATIOS.get(p) ?? 1, ['--glue' as string]: GLUE[n % GLUE.length] }}>
+                <img src={`paths-media://media/${p}`} alt="Journal photo" draggable={false} decoding="sync"
                   onLoad={(ev) => { const img = ev.currentTarget, r = img.naturalWidth / img.naturalHeight; RATIOS.set(p, r); img.parentElement!.style.setProperty('--r', String(r)) }} />
+                {live && !locked && <button aria-label="Rotate photo" title="Drag to rotate, or use the arrow keys"
+                  className="absolute -right-2 -bottom-2 grid size-6 cursor-grab touch-none place-items-center rounded-full bg-black/70 text-white opacity-0 group-hover:opacity-100 focus:opacity-100"
+                  onPointerDown={(ev) => rotate(ev, entry_, p, angle)}
+                  onKeyDown={(ev) => {
+                    const step = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : 0
+                    if (!step) return
+                    ev.preventDefault()
+                    ev.stopPropagation()
+                    change({ ...entry_, angles: { ...entry_.angles, [p]: (angle + step + 360) % 360 } })
+                  }}><RotateCw size={13} /></button>}
                 {live && !locked && <button aria-label="Remove photo" className="absolute -top-2 -right-2 size-6 rounded-full bg-black/70 text-white opacity-0 group-hover:opacity-100 focus:opacity-100"
                   onClick={() => { setUndo({ id: entry.id, name: p }); change({ ...entry, photos: entry.photos.filter((x) => x !== p) }) }}>×</button>}
               </figure>
@@ -202,21 +252,22 @@ export default function Journal() {
     window.addEventListener('pointerup', stop)
     window.addEventListener('pointercancel', stop)
   }
-  const wheel = useRef({ x: 0, y: 0, time: 0, turned: 0, last: 0 })
+  // One turn per gesture: after turning, wait until the touchpad has been quiet, momentum included
+  const wheel = useRef({ x: 0, y: 0, time: 0, turned: false })
   const onWheel = (e: React.WheelEvent) => {
-    const w = wheel.current, size = Math.abs(e.deltaX)
-    // A pause, or a fresh push after the momentum fades, counts as a new swipe
-    const fresh = e.timeStamp - w.time > 150 || (e.timeStamp - w.turned > 350 && size > w.last * 2 && size > 15)
-    if (fresh) { w.x = 0; w.y = 0; w.turned = 0 }
+    const w = wheel.current
+    if (e.timeStamp - w.time > 220) { w.x = 0; w.y = 0; w.turned = false }
     w.time = e.timeStamp
-    w.last = size
-    if (w.turned) return
+    if (w.turned || flip) { w.turned = true; return }
     w.x += e.deltaX
     w.y += e.deltaY
-    if (Math.abs(w.x) > 40 && Math.abs(w.x) > Math.abs(w.y)) { w.turned = e.timeStamp; open(index + Math.sign(w.x)) }
+    if (Math.abs(w.x) > 60 && Math.abs(w.x) > Math.abs(w.y) * 1.5) { w.turned = true; open(index + Math.sign(w.x)) }
   }
+  useEffect(() => {
+    for (const s of sheets.slice(Math.max(0, index - 1), index + 2)) s.entry.photos.slice(s.sheet * 4, s.sheet * 4 + 4).forEach(preload)
+  })
   const now = { entry, sheet }
-  const under = { left: flip && flip.dir > 0 ? flip.from : now, right: flip && flip.dir < 0 ? flip.from : now }
+  const under = { left: flip && !flip.landed && flip.dir > 0 ? flip.from : now, right: flip && !flip.landed && flip.dir < 0 ? flip.from : now }
   const written = entries.filter((e) => items.includes(e) && `${e.date} ${e.title} ${e.text} ${e.more?.join(' ') ?? ''}`.toLowerCase().includes(query.toLowerCase()))
 
   return (
@@ -232,7 +283,7 @@ export default function Journal() {
         <div className="side-l" key={`l ${under.left.entry.id} ${under.left.sheet}`}>{leftPage(under.left, !flip)}</div>
         <div key="right" ref={rightPage} className="spine side-r">
           <div key={`${under.right.entry.id} ${under.right.sheet}`}>{writingPage(under.right, !flip)}</div>
-          {flip && <PageFlip key={flip.n} width={flip.width} reverse={flip.dir < 0} onDone={() => setFlip(null)}
+          {flip && <PageFlip key={flip.n} width={flip.width} reverse={flip.dir < 0} onLand={() => setFlip((f) => f && { ...f, landed: true })} onDone={() => setFlip(null)}
             front={writingPage(flip.dir > 0 ? flip.from : now, false)} back={leftPage(flip.dir > 0 ? now : flip.from, false)} />}
         </div>
       </div>
