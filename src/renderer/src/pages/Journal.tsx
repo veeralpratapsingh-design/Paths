@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { addDays, format, parseISO } from 'date-fns'
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus, Lock, LockOpen } from 'lucide-react'
 import '@fontsource/caveat/600.css'
 import '@fontsource/caveat/700.css'
 import PageFlip from '@/components/PageFlip'
 import InkArea from '@/components/InkArea'
 import { useCtrlN, useItems } from '@/items'
 
-type Entry = { id: string; title: string; date: string; text: string; mood: string; photos: string[]; more?: string[]; created: string }
+type Entry = { id: string; title: string; date: string; text: string; mood: string; photos: string[]; more?: string[]; spots?: Record<string, number[]>; locked?: string[]; created: string }
 // Where prints sit for 1 to 4 photos: left, top, width, height in % of the page
 const SPOTS = [
   [[10, 6, 80, 70]],
@@ -23,7 +23,7 @@ const blank = (date: string): Entry => ({ id: `day-${date}`, title: '', date, te
 
 export default function Journal() {
   const { items, save, remove, error, ready } = useItems<Entry>('journal')
-  const [at, setAt] = useState({ id: `day-${key(new Date())}`, sheet: 0 })
+  const [at, setAt] = useState({ id: `day-${key(new Date())}`, date: key(new Date()), sheet: 0 })
   const [asked, setAsked] = useState('')
   const [flip, setFlip] = useState<{ from: { entry: Entry; sheet: number }; dir: number; width: number; n: number } | null>(null)
   const rightPage = useRef<HTMLDivElement>(null)
@@ -35,9 +35,8 @@ export default function Journal() {
 
   // Blank pages for today, a chosen date and the day after the last one. Nothing is stored until used.
   const dates = new Set(items.map((e) => e.date))
-  const wanted = [key(new Date()), asked].filter(Boolean)
-  const last = [...dates, ...wanted].sort().at(-1)!
-  wanted.push(key(addDays(parseISO(last), 1)))
+  const around = [-1, 1].map((n) => key(addDays(parseISO(at.date), n)))
+  const wanted = [key(new Date()), asked, at.date, ...around].filter(Boolean)
   const entries = [...items, ...[...new Set(wanted)].filter((d) => !dates.has(d)).map(blank)]
     .sort((a, b) => `${a.date} ${a.created}`.localeCompare(`${b.date} ${b.created}`))
   // Every spread has up to 4 photos on the left and writing on the right
@@ -46,20 +45,21 @@ export default function Journal() {
     return Array.from({ length: Math.max(written, Math.ceil(entry.photos.length / 4)) }, (_, sheet) => ({ entry, sheet }))
   })
   let index = sheets.findIndex((s) => s.entry.id === at.id && s.sheet === at.sheet)
-  if (index < 0) index = Math.max(0, sheets.findIndex((s) => s.entry.id === at.id))
+  if (index < 0) index = sheets.findIndex((s) => s.entry.id === at.id)
+  if (index < 0) index = Math.max(0, sheets.findIndex((s) => s.entry.date === at.date))
   const { entry, sheet } = sheets[index]
 
   const open = (i: number) => {
     const s = sheets[i]
-    if (!s || i === index || flip) return
+    if (!s || i === index) return
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
       setFlip({ from: { entry, sheet }, dir: i > index ? 1 : -1, width: rightPage.current!.offsetWidth, n: Date.now() })
-    setAt({ id: s.entry.id, sheet: s.sheet })
+    setAt({ id: s.entry.id, date: s.entry.date, sheet: s.sheet })
   }
   const jump = (date: string) => {
     if (!date) return
     setAsked(date)
-    setAt({ id: entries.find((e) => e.date === date)?.id ?? `day-${date}`, sheet: 0 })
+    setAt({ id: entries.find((e) => e.date === date)?.id ?? `day-${date}`, date, sheet: 0 })
   }
   useCtrlN(() => jump(key(new Date())))
 
@@ -79,7 +79,7 @@ export default function Journal() {
     // Re-read the page, so text typed while the photos were saving is kept
     const now = latest.current.find((i) => i.id === target.id) ?? target
     change({ ...now, photos: [...now.photos, ...names] })
-    setAt({ id: now.id, sheet: Math.ceil((now.photos.length + names.length) / 4) - 1 })
+    setAt({ id: now.id, date: now.date, sheet: Math.ceil((now.photos.length + names.length) / 4) - 1 })
   }
   const pick = (e: ChangeEvent<HTMLInputElement>) => { addPhotos(entry, Array.from(e.target.files ?? [])); e.target.value = '' }
   const drop = (e: DragEvent) => { e.preventDefault(); if (ready) addPhotos(entry, Array.from(e.dataTransfer.files)) }
@@ -94,40 +94,80 @@ export default function Journal() {
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  const [drag, setDrag] = useState<{ name: string; spot: number[] } | null>(null)
+  function move(ev: React.PointerEvent<HTMLElement>, target: Entry, name: string, spot: number[]) {
+    if (ev.button !== 0 || (ev.target as HTMLElement).closest('button')) return
+    ev.preventDefault()
+    const area = ev.currentTarget.parentElement!.parentElement!.getBoundingClientRect()
+    const x = ev.clientX, y = ev.clientY, [left, top, w, h] = spot
+    let next: number[] | null = null
+    const limit = (v: number, size: number) => Math.min(100 - size * 0.75, Math.max(-size * 0.25, v))
+    const onMove = (m: PointerEvent) => {
+      next = [limit(left + ((m.clientX - x) / area.width) * 100, w), limit(top + ((m.clientY - y) / area.height) * 100, h), w, h]
+      setDrag({ name, spot: next })
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      const now = latest.current.find((i) => i.id === target.id) ?? target
+      if (next) change({ ...now, spots: { ...now.spots, [name]: next } })
+      setDrag(null)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
   type Sheet = { entry: Entry; sheet: number }
-  const photoPage = (side: string, photos: string[], live: boolean) => (
+  const photoPage = (side: string, entry_: Entry, photos: string[], live: boolean) => (
     <article className={`leaf ${side} flex flex-col`} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
       <div className="relative min-h-0 flex-1">
         {photos.map((p, i) => {
-          const [left, top, width, height] = SPOTS[photos.length - 1][i]
+          const spot = (drag?.name === p ? drag.spot : entry_.spots?.[p]) ?? SPOTS[photos.length - 1][i]
+          const [left, top, width, height] = spot
+          const locked = !!entry_.locked?.includes(p)
           // A steady tilt and nudge per photo, as if glued in by hand
           const n = [...p.slice(0, 8)].reduce((a, c) => a + c.charCodeAt(0) * 7, 0)
           return (
-            <div key={p} className="spot" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }}>
-              <figure className="print group" style={{ transform: `rotate(${(n % 11) - 5}deg)`, ['--r' as string]: RATIOS.get(p) ?? 1, ['--glue' as string]: GLUE[n % GLUE.length] }}>
+            <div key={p} className="spot" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%`, zIndex: drag?.name === p ? 5 : undefined }}>
+              <figure className={`print group ${live && !locked ? 'movable' : ''}`} data-move={live && !locked ? '' : undefined}
+                onPointerDown={live && !locked ? (ev) => move(ev, entry_, p, spot) : undefined} style={{ transform: `rotate(${(n % 11) - 5}deg)`, ['--r' as string]: RATIOS.get(p) ?? 1, ['--glue' as string]: GLUE[n % GLUE.length] }}>
                 <img src={`paths-media://media/${p}`} alt="Journal photo" draggable={false}
                   onLoad={(ev) => { const img = ev.currentTarget, r = img.naturalWidth / img.naturalHeight; RATIOS.set(p, r); img.parentElement!.style.setProperty('--r', String(r)) }} />
-                {live && <button aria-label="Remove photo" className="absolute -top-2 -right-2 size-6 rounded-full bg-black/70 text-white opacity-0 group-hover:opacity-100 focus:opacity-100"
+                {live && !locked && <button aria-label="Remove photo" className="absolute -top-2 -right-2 size-6 rounded-full bg-black/70 text-white opacity-0 group-hover:opacity-100 focus:opacity-100"
                   onClick={() => { setUndo({ id: entry.id, name: p }); change({ ...entry, photos: entry.photos.filter((x) => x !== p) }) }}>×</button>}
               </figure>
             </div>
           )
         })}
       </div>
+      {live && photos.length > 0 && (() => {
+        const all = photos.every((p) => entry_.locked?.includes(p))
+        return (
+          <button aria-label={all ? 'Unlock photos' : 'Lock photos'} title={all ? 'Unlock photos' : 'Lock photos'} aria-pressed={all}
+            className={`absolute top-2 right-3 z-10 grid size-7 place-items-center rounded-full hover:bg-black/10 ${all ? '' : 'opacity-60'}`}
+            onClick={() => change(all
+              ? { ...entry_, locked: entry_.locked?.filter((p) => !photos.includes(p)) }
+              : { ...entry_, locked: [...new Set([...(entry_.locked ?? []), ...photos])],
+                  spots: { ...entry_.spots, ...Object.fromEntries(photos.map((p, i) => [p, entry_.spots?.[p] ?? SPOTS[photos.length - 1][i]])) } })}>
+            {all ? <Lock size={17} /> : <LockOpen size={17} />}
+          </button>
+        )
+      })()}
       <label title="Add photos" className="absolute top-2 left-2 z-10 grid size-7 cursor-pointer place-items-center rounded-full opacity-60 hover:bg-black/10 hover:opacity-100 focus-within:opacity-100">
         <Plus size={18} />
         {live && <input type="file" multiple aria-label="Add photos" accept=".jpg,.jpeg,.png,.webp,.gif" className="sr-only" disabled={!ready} onChange={pick} />}
       </label>
     </article>
   )
-  const leftPage = ({ entry: e, sheet: n }: Sheet, live: boolean) => photoPage('leaf-l', e.photos.slice(n * 4, n * 4 + 4), live)
+  const leftPage = ({ entry: e, sheet: n }: Sheet, live: boolean) => photoPage('leaf-l', e, e.photos.slice(n * 4, n * 4 + 4), live)
   const writingPage = ({ entry: e, sheet: n }: Sheet, live: boolean) => {
     const text = n === 0 ? e.text : e.more?.[n - 1] ?? ''
     const write = (value: string) => change(n === 0 ? { ...e, text: value }
       : { ...e, more: Array.from({ length: Math.max(n, e.more?.length ?? 0) }, (_, i) => (i === n - 1 ? value : e.more?.[i] ?? '')) })
     return (
       <article className="leaf leaf-r flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="mb-4 flex items-center justify-between gap-2">
           <span className="date">{format(parseISO(e.date), 'EEEE, d MMMM yyyy')}</span>
           {n === 0 && <select aria-label="Mood" className="bg-transparent" disabled={!ready} value={e.mood} onChange={(ev) => change({ ...e, mood: ev.target.value })}>
             <option value="">Mood</option>{MOODS.map((m) => <option key={m}>{m}</option>)}
@@ -140,15 +180,40 @@ export default function Journal() {
     )
   }
   // Swipe with a mouse or finger drag, or a two-finger touchpad swipe
-  const swipe = useRef<{ x: number; y: number } | null>(null)
-  const wheel = useRef({ sum: 0, time: 0, used: false })
+  const openRef = useRef(open)
+  openRef.current = open
+  const indexRef = useRef(index)
+  indexRef.current = index
+  function startSwipe(e: React.PointerEvent) {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('textarea, button, label, select, input, [data-move]')) return
+    const x = e.clientX, y = e.clientY
+    const stop = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+    }
+    const onMove = (m: PointerEvent) => {
+      const dx = m.clientX - x
+      if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(m.clientY - y)) return
+      stop()
+      openRef.current(indexRef.current - Math.sign(dx))
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+  }
+  const wheel = useRef({ x: 0, y: 0, time: 0, turned: 0, last: 0 })
   const onWheel = (e: React.WheelEvent) => {
-    const w = wheel.current
-    if (e.timeStamp - w.time > 250) { w.sum = 0; w.used = false }
+    const w = wheel.current, size = Math.abs(e.deltaX)
+    // A pause, or a fresh push after the momentum fades, counts as a new swipe
+    const fresh = e.timeStamp - w.time > 150 || (e.timeStamp - w.turned > 350 && size > w.last * 2 && size > 15)
+    if (fresh) { w.x = 0; w.y = 0; w.turned = 0 }
     w.time = e.timeStamp
-    if (w.used || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return
-    w.sum += e.deltaX
-    if (Math.abs(w.sum) > 60) { w.used = true; open(index + Math.sign(w.sum)) }
+    w.last = size
+    if (w.turned) return
+    w.x += e.deltaX
+    w.y += e.deltaY
+    if (Math.abs(w.x) > 40 && Math.abs(w.x) > Math.abs(w.y)) { w.turned = e.timeStamp; open(index + Math.sign(w.x)) }
   }
   const now = { entry, sheet }
   const under = { left: flip && flip.dir > 0 ? flip.from : now, right: flip && flip.dir < 0 ? flip.from : now }
@@ -163,15 +228,7 @@ export default function Journal() {
       </div>
       {(error || problem) && <p role="alert" className="text-(--cb-down)">{error || problem}</p>}
       <div className="book" onWheel={onWheel}
-        onPointerDown={(e) => { swipe.current = (e.target as HTMLElement).closest('textarea, button, label, select, input') ? null : { x: e.clientX, y: e.clientY } }}
-        onPointerCancel={() => (swipe.current = null)}
-        onPointerUp={(e) => {
-          const from = swipe.current
-          swipe.current = null
-          if (!from) return
-          const dx = e.clientX - from.x
-          if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(e.clientY - from.y)) open(index - Math.sign(dx))
-        }}>
+        onPointerDown={startSwipe}>
         <div className="side-l" key={`l ${under.left.entry.id} ${under.left.sheet}`}>{leftPage(under.left, !flip)}</div>
         <div key="right" ref={rightPage} className="spine side-r">
           <div key={`${under.right.entry.id} ${under.right.sheet}`}>{writingPage(under.right, !flip)}</div>

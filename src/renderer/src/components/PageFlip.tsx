@@ -11,7 +11,7 @@ export default function PageFlip({ width, front, back, reverse, onDone }:
     let frame = 0, start = 0
     const tick = (now: number) => {
       start ||= now
-      const p = Math.min(1, (now - start) / 900)
+      const p = Math.min(1, (now - start) / 750)
       const t = ease(reverse ? 1 - p : p)
       const bend = Math.sin(Math.PI * t)
       const s = root.current!.style
