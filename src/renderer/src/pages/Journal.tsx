@@ -2,17 +2,19 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'r
 import { addDays, format, parseISO } from 'date-fns'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import '@fontsource/caveat/600.css'
+import '@fontsource/caveat/700.css'
 import PageFlip from '@/components/PageFlip'
 import InkArea from '@/components/InkArea'
 import { useCtrlN, useItems } from '@/items'
 
-type Entry = { id: string; title: string; date: string; text: string; mood: string; photos: string[]; created: string }
+type Entry = { id: string; title: string; date: string; text: string; mood: string; photos: string[]; more?: string[]; created: string }
 // Where prints sit for 1 to 4 photos: left, top, width, height in % of the page
 const SPOTS = [
   [[10, 6, 80, 70]],
   [[0, 0, 76, 50], [24, 50, 76, 50]],
   [[0, 0, 52, 50], [48, 3, 52, 50], [13, 51, 74, 49]],
-  [[0, 0, 51, 50], [49, 2, 51, 50], [0, 50, 51, 50], [49, 49, 51, 50]]
+  [[0, 0, 51, 50], [49, 2, 51, 50], [0, 50, 51, 50], [49, 49, 51, 50]],
+  [[0, 0, 52, 36], [48, 3, 52, 36], [22, 32, 56, 37], [0, 64, 52, 36], [48, 63, 52, 36]]
 ]
 const RATIOS = new Map<string, number>() // width / height of each loaded photo
 const MOODS = ['😄 Great', '🙂 Good', '😐 Okay', '😔 Low', '😣 Rough']
@@ -38,9 +40,11 @@ export default function Journal() {
   wanted.push(key(addDays(parseISO(last), 1)))
   const entries = [...items, ...[...new Set(wanted)].filter((d) => !dates.has(d)).map(blank)]
     .sort((a, b) => `${a.date} ${a.created}`.localeCompare(`${b.date} ${b.created}`))
-  // First sheet: 4 photos and the writing. Extra sheets: photos on both sides, 4 per page.
-  const sheets = entries.flatMap((entry) =>
-    Array.from({ length: 1 + Math.ceil(Math.max(0, entry.photos.length - 4) / 8) }, (_, sheet) => ({ entry, sheet })))
+  // Every spread has up to 5 photos on the left and writing on the right
+  const sheets = entries.flatMap((entry) => {
+    const written = (entry.more ?? []).reduce((n, t, i) => (t ? i + 2 : n), 1)
+    return Array.from({ length: Math.max(written, Math.ceil(entry.photos.length / 5)) }, (_, sheet) => ({ entry, sheet }))
+  })
   let index = sheets.findIndex((s) => s.entry.id === at.id && s.sheet === at.sheet)
   if (index < 0) index = Math.max(0, sheets.findIndex((s) => s.entry.id === at.id))
   const { entry, sheet } = sheets[index]
@@ -60,7 +64,7 @@ export default function Journal() {
   useCtrlN(() => jump(key(new Date())))
 
   function change(e: Entry) {
-    if (e.text || e.mood || e.title || e.photos.length) save(e)
+    if (e.text || e.mood || e.title || e.photos.length || e.more?.some(Boolean)) save(e)
     else if (latest.current.some((i) => i.id === e.id)) remove(e.id)
   }
 
@@ -75,6 +79,7 @@ export default function Journal() {
     // Re-read the page, so text typed while the photos were saving is kept
     const now = latest.current.find((i) => i.id === target.id) ?? target
     change({ ...now, photos: [...now.photos, ...names] })
+    setAt({ id: now.id, sheet: Math.ceil((now.photos.length + names.length) / 5) - 1 })
   }
   const pick = (e: ChangeEvent<HTMLInputElement>) => { addPhotos(entry, Array.from(e.target.files ?? [])); e.target.value = '' }
   const drop = (e: DragEvent) => { e.preventDefault(); if (ready) addPhotos(entry, Array.from(e.dataTransfer.files)) }
@@ -100,7 +105,7 @@ export default function Journal() {
           return (
             <div key={p} className="spot" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }}>
               <figure className="print group" style={{ transform: `rotate(${(n % 11) - 5}deg)`, ['--r' as string]: RATIOS.get(p) ?? 1 }}>
-                <img src={`paths-media://media/${p}`} alt="Journal photo"
+                <img src={`paths-media://media/${p}`} alt="Journal photo" draggable={false}
                   onLoad={(ev) => { const img = ev.currentTarget, r = img.naturalWidth / img.naturalHeight; RATIOS.set(p, r); img.parentElement!.style.setProperty('--r', String(r)) }} />
                 {live && <button aria-label="Remove photo" className="absolute -top-2 -right-2 size-6 rounded-full bg-black/70 text-white opacity-0 group-hover:opacity-100 focus:opacity-100"
                   onClick={() => { setUndo({ id: entry.id, name: p }); change({ ...entry, photos: entry.photos.filter((x) => x !== p) }) }}>×</button>}
@@ -113,25 +118,39 @@ export default function Journal() {
         {live && <input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.gif" className="sr-only" disabled={!ready} onChange={pick} />}</label>
     </article>
   )
-  const leftPage = ({ entry: e, sheet: n }: Sheet, live: boolean) =>
-    photoPage('leaf-l', n === 0 ? e.photos.slice(0, 4) : e.photos.slice(n * 8 - 4, n * 8), live)
-  const writingPage = ({ entry: e, sheet: n }: Sheet, live: boolean) => n > 0 ? photoPage('leaf-r', e.photos.slice(n * 8, n * 8 + 4), live) : (
-    <article className="leaf leaf-r flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="hand">{format(parseISO(e.date), 'EEEE, d MMMM yyyy')}</span>
-        <select aria-label="Mood" className="bg-transparent" disabled={!ready} value={e.mood} onChange={(ev) => change({ ...e, mood: ev.target.value })}>
-          <option value="">Mood</option>{MOODS.map((m) => <option key={m}>{m}</option>)}
-        </select>
-      </div>
-      {e.title && <strong className="hand">{e.title}</strong>}
-      {live ? <InkArea aria-label="Journal page" placeholder="Write here…" readOnly={!ready} maxLength={50000} value={e.text}
-        onChange={(ev) => change({ ...e, text: ev.target.value })} />
-        : <div className="hand min-h-0 flex-1 overflow-hidden whitespace-pre-wrap break-words">{e.text}</div>}
-    </article>
-  )
+  const leftPage = ({ entry: e, sheet: n }: Sheet, live: boolean) => photoPage('leaf-l', e.photos.slice(n * 5, n * 5 + 5), live)
+  const writingPage = ({ entry: e, sheet: n }: Sheet, live: boolean) => {
+    const text = n === 0 ? e.text : e.more?.[n - 1] ?? ''
+    const write = (value: string) => change(n === 0 ? { ...e, text: value }
+      : { ...e, more: Array.from({ length: Math.max(n, e.more?.length ?? 0) }, (_, i) => (i === n - 1 ? value : e.more?.[i] ?? '')) })
+    return (
+      <article className="leaf leaf-r flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="date">{format(parseISO(e.date), 'EEEE, d MMMM yyyy')}</span>
+          {n === 0 && <select aria-label="Mood" className="bg-transparent" disabled={!ready} value={e.mood} onChange={(ev) => change({ ...e, mood: ev.target.value })}>
+            <option value="">Mood</option>{MOODS.map((m) => <option key={m}>{m}</option>)}
+          </select>}
+        </div>
+        {n === 0 && e.title && <strong className="hand">{e.title}</strong>}
+        {live ? <InkArea aria-label="Journal page" placeholder="Write here…" readOnly={!ready} maxLength={30000} value={text} onChange={(ev) => write(ev.target.value)} />
+          : <div className="hand ruled min-h-0 flex-1 overflow-hidden whitespace-pre-wrap break-words">{text}</div>}
+      </article>
+    )
+  }
+  // Swipe with a mouse or finger drag, or a two-finger touchpad swipe
+  const swipe = useRef<{ x: number; y: number } | null>(null)
+  const wheel = useRef({ sum: 0, time: 0, used: false })
+  const onWheel = (e: React.WheelEvent) => {
+    const w = wheel.current
+    if (e.timeStamp - w.time > 250) { w.sum = 0; w.used = false }
+    w.time = e.timeStamp
+    if (w.used || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return
+    w.sum += e.deltaX
+    if (Math.abs(w.sum) > 60) { w.used = true; open(index + Math.sign(w.sum)) }
+  }
   const now = { entry, sheet }
   const under = { left: flip && flip.dir > 0 ? flip.from : now, right: flip && flip.dir < 0 ? flip.from : now }
-  const written = entries.filter((e) => items.includes(e) && `${e.date} ${e.title} ${e.text}`.toLowerCase().includes(query.toLowerCase()))
+  const written = entries.filter((e) => items.includes(e) && `${e.date} ${e.title} ${e.text} ${e.more?.join(' ') ?? ''}`.toLowerCase().includes(query.toLowerCase()))
 
   return (
     <div className="space-y-4">
@@ -141,9 +160,18 @@ export default function Journal() {
         <input className="field !w-56" placeholder="Search pages" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       {(error || problem) && <p role="alert" className="text-(--cb-down)">{error || problem}</p>}
-      <div className="book">
-        <div key={`l ${under.left.entry.id} ${under.left.sheet}`}>{leftPage(under.left, !flip)}</div>
-        <div key="right" ref={rightPage} className="spine">
+      <div className="book" onWheel={onWheel}
+        onPointerDown={(e) => { swipe.current = (e.target as HTMLElement).closest('textarea, button, label, select, input') ? null : { x: e.clientX, y: e.clientY } }}
+        onPointerCancel={() => (swipe.current = null)}
+        onPointerUp={(e) => {
+          const from = swipe.current
+          swipe.current = null
+          if (!from) return
+          const dx = e.clientX - from.x
+          if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(e.clientY - from.y)) open(index - Math.sign(dx))
+        }}>
+        <div className="side-l" key={`l ${under.left.entry.id} ${under.left.sheet}`}>{leftPage(under.left, !flip)}</div>
+        <div key="right" ref={rightPage} className="spine side-r">
           <div key={`${under.right.entry.id} ${under.right.sheet}`}>{writingPage(under.right, !flip)}</div>
           {flip && <PageFlip key={flip.n} width={flip.width} reverse={flip.dir < 0} onDone={() => setFlip(null)}
             front={writingPage(flip.dir > 0 ? flip.from : now, false)} back={leftPage(flip.dir > 0 ? now : flip.from, false)} />}
@@ -151,7 +179,7 @@ export default function Journal() {
       </div>
       <div className="flex items-center justify-center gap-3">
         <button className="chip" aria-label="Previous page" disabled={index === 0} onClick={() => open(index - 1)}><ChevronLeft size={16} /></button>
-        <span>{format(parseISO(entry.date), 'd MMM yyyy')}{sheet > 0 && `, photo page ${sheet + 1}`}</span>
+        <span>{format(parseISO(entry.date), 'd MMM yyyy')}{sheet > 0 && `, page ${sheet + 1}`}</span>
         <button className="chip" aria-label="Next page" disabled={index === sheets.length - 1} onClick={() => open(index + 1)}><ChevronRight size={16} /></button>
         {undo && <button className="chip" onClick={() => {
           const e = latest.current.find((i) => i.id === undo.id) ?? blank(undo.id.slice(4))
