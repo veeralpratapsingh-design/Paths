@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useNavigate } from 'react-router'
+import Tasks from '@/pages/Tasks'
+import Habits from '@/pages/Habits'
 import Profile from '@/components/Profile'
 import { useSettings } from '@/store'
 
@@ -48,7 +50,7 @@ export default function App() {
       <main className="pane min-h-0 flex-1 overflow-auto p-8">
         <Routes>
           {TABS.map(([n, part]) => (
-            <Route key={n} path={path(n)} element={<>
+            <Route key={n} path={path(n)} element={n === 'Tasks' ? <Tasks /> : n === 'Habits' ? <Habits /> : <>
               <h1 className="text-3xl font-bold">{n}</h1>
               <p className="mt-2 text-(--cb-muted)">This screen arrives in Part {part}.</p>
             </>} />

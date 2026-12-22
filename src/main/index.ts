@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, dialog } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, Tray, Notification, nativeImage, dialog } from 'electron'
 import { join } from 'node:path'
 import { mkdirSync, appendFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -18,7 +18,7 @@ function log(error: unknown) {
 function openDb() {
   mkdirSync(DATA, { recursive: true })
   const db = new DatabaseSync(join(DATA, 'paths.db'))
-  db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); PRAGMA user_version = 1;')
+  db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS items (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (kind, id)); PRAGMA user_version = 2;')
   return db
 }
 
@@ -73,6 +73,33 @@ else {
         throw new Error('Invalid setting')
       db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
     })
+    const kindOf = (k: unknown) => { if (k !== 'task' && k !== 'habit') throw new Error('Invalid kind'); return k }
+    const list = (k: string) => db.prepare('SELECT data FROM items WHERE kind = ?').all(k).map((r) => JSON.parse(String(r.data)))
+    ipcMain.handle('items:list', (_e, k: unknown) => list(kindOf(k)))
+    ipcMain.handle('items:save', (_e, k: unknown, item: { id?: unknown; title?: unknown }) => {
+      const data = JSON.stringify(item)
+      if (typeof item?.id !== 'string' || typeof item.title !== 'string' || data.length > 200_000) throw new Error('Invalid item')
+      db.prepare('INSERT INTO items VALUES (?, ?, ?) ON CONFLICT(kind, id) DO UPDATE SET data = excluded.data').run(kindOf(k), item.id, data)
+    })
+    ipcMain.handle('items:delete', (_e, k: unknown, id: unknown) => {
+      db.prepare('DELETE FROM items WHERE kind = ? AND id = ?').run(kindOf(k), String(id))
+    })
+
+    app.setAppUserModelId(app.isPackaged ? 'com.paths.app' : process.execPath)
+    const sent = new Set<string>()
+    setInterval(() => {
+      try {
+        const now = new Date()
+        const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+        const time = now.toTimeString().slice(0, 5)
+        for (const h of list('habit')) {
+          const key = `${h.id} ${day} ${time}`
+          if (h.reminder !== time || !h.days.includes(now.getDay()) || h.done.includes(day) || sent.has(key)) continue
+          sent.add(key)
+          new Notification({ title: 'Paths', body: `Time for: ${h.title}` }).show()
+        }
+      } catch (e) { log(e) }
+    }, 20_000)
     createWindow()
     createTray()
   }).catch((e) => { log(e); dialog.showErrorBox('Paths could not start', String(e)); app.quit() })
