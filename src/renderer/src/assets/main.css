@@ -131,7 +131,10 @@ body{margin:0;background:var(--cb-bg);color:var(--cb-text);font-family:'Urbanist
 .face-back{transform:rotateY(180deg)}
 .face>i{position:absolute;inset:0;background:#141729;opacity:calc(var(--shade,0)*.18)}
 .print{position:relative;margin:0;padding:7px 7px 24px;background:#fdfcf8;box-shadow:0 1px 1px rgb(0 0 0/.3),2px 5px 9px -3px rgb(0 0 0/.35)}
-.print img{display:block;max-width:min(100%,11rem);max-height:8.5rem}
+.spot{position:absolute;display:grid;place-items:center;container-type:size;pointer-events:none}
+.print{pointer-events:auto}
+.print img{display:block;width:min(100cqw - 24px,(100cqh - 42px) * var(--r,1));aspect-ratio:var(--r,1)}
+.leaf.leaf-l,.leaf.leaf-r:has(.spot){padding:14px}
 .print::before{content:"";position:absolute;top:-6px;left:34%;width:32%;height:15px;border-radius:45% 55% 50% 40%;background:rgb(196 170 110/.28)}
 .ink{position:absolute;top:0;left:0;pointer-events:none;transition:transform .11s cubic-bezier(.2,.8,.3,1)}
 .ink>i{display:block;width:2px;height:100%;border-radius:2px;background:#27327a;animation:ink-blink 1.1s ease-in-out .5s infinite}

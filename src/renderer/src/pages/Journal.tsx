@@ -7,6 +7,14 @@ import InkArea from '@/components/InkArea'
 import { useCtrlN, useItems } from '@/items'
 
 type Entry = { id: string; title: string; date: string; text: string; mood: string; photos: string[]; created: string }
+// Where prints sit for 1 to 4 photos: left, top, width, height in % of the page
+const SPOTS = [
+  [[10, 6, 80, 70]],
+  [[0, 0, 76, 50], [24, 50, 76, 50]],
+  [[0, 0, 52, 50], [48, 3, 52, 50], [13, 51, 74, 49]],
+  [[0, 0, 51, 50], [49, 2, 51, 50], [0, 50, 51, 50], [49, 49, 51, 50]]
+]
+const RATIOS = new Map<string, number>() // width / height of each loaded photo
 const MOODS = ['😄 Great', '🙂 Good', '😐 Okay', '😔 Low', '😣 Rough']
 const key = (d: Date) => format(d, 'yyyy-MM-dd')
 const blank = (date: string): Entry => ({ id: `day-${date}`, title: '', date, text: '', mood: '', photos: [], created: new Date().toISOString() })
@@ -84,14 +92,16 @@ export default function Journal() {
   type Sheet = { entry: Entry; sheet: number }
   const photoPage = (side: string, photos: string[], live: boolean) => (
     <article className={`leaf ${side} flex flex-col gap-2`} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
-      <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-3">
-        {photos.map((p) => {
+      <div className="relative min-h-0 flex-1">
+        {photos.map((p, i) => {
+          const [left, top, width, height] = SPOTS[photos.length - 1][i]
           // A steady tilt and nudge per photo, as if glued in by hand
           const n = [...p.slice(0, 8)].reduce((a, c) => a + c.charCodeAt(0) * 7, 0)
           return (
-            <div key={p} className="grid min-h-0 place-items-center">
-              <figure className="print group" style={{ transform: `rotate(${(n % 11) - 5}deg) translate(${(n % 7) - 3}px, ${(n % 5) - 2}px)` }}>
-                <img src={`paths-media://media/${p}`} alt="Journal photo" />
+            <div key={p} className="spot" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }}>
+              <figure className="print group" style={{ transform: `rotate(${(n % 11) - 5}deg)`, ['--r' as string]: RATIOS.get(p) ?? 1 }}>
+                <img src={`paths-media://media/${p}`} alt="Journal photo"
+                  onLoad={(ev) => { const img = ev.currentTarget, r = img.naturalWidth / img.naturalHeight; RATIOS.set(p, r); img.parentElement!.style.setProperty('--r', String(r)) }} />
                 {live && <button aria-label="Remove photo" className="absolute -top-2 -right-2 size-6 rounded-full bg-black/70 text-white opacity-0 group-hover:opacity-100 focus:opacity-100"
                   onClick={() => { setUndo({ id: entry.id, name: p }); change({ ...entry, photos: entry.photos.filter((x) => x !== p) }) }}>×</button>}
               </figure>
