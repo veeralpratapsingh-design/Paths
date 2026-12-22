@@ -3,10 +3,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 export function useItems<T extends { id: string }>(kind: 'task' | 'habit' | 'event' | 'journal') {
   const [items, setItems] = useState<T[]>([])
   const [error, setError] = useState('')
-  useEffect(() => { window.paths.list(kind).then(setItems).catch(() => setError('Could not load. Check paths.log.')) }, [kind])
+  const [ready, setReady] = useState(false)
+  useEffect(() => { window.paths.list(kind).then((l) => { setItems(l); setReady(true) }).catch(() => setError('Could not load. Check paths.log.')) }, [kind])
   const fail = () => setError('That change could not be saved.')
   return {
-    items, error,
+    items, error, ready,
     save(item: T) {
       setItems((l) => (l.some((i) => i.id === item.id) ? l.map((i) => (i.id === item.id ? item : i)) : [...l, item]))
       window.paths.save(kind, item).catch(fail)
