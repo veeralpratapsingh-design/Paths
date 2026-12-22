@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 
-export function useItems<T extends { id: string }>(kind: 'task' | 'habit') {
+export function useItems<T extends { id: string }>(kind: 'task' | 'habit' | 'event' | 'journal') {
   const [items, setItems] = useState<T[]>([])
   const [error, setError] = useState('')
   useEffect(() => { window.paths.list(kind).then(setItems).catch(() => setError('Could not load. Check paths.log.')) }, [kind])

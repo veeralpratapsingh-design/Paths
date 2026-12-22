@@ -1,10 +1,16 @@
-import { app, BrowserWindow, ipcMain, Menu, Tray, Notification, nativeImage, dialog } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, Tray, Notification, nativeImage, dialog, protocol, net } from 'electron'
 import { join } from 'node:path'
-import { mkdirSync, appendFileSync } from 'node:fs'
+import { mkdirSync, appendFileSync, writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+
+import { dueReminder } from '../shared/events'
 
 const DATA = 'D:\\PathsData'
 const KEYS = ['name', 'photo', 'theme', 'palette']
+const MEDIA = /^[a-f0-9-]{36}\.(jpg|jpeg|png|webp|gif|webm|mp3|wav|m4a|ogg)$/
+protocol.registerSchemesAsPrivileged([{ scheme: 'paths-media', privileges: { standard: true, secure: true, stream: true } }])
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
@@ -73,7 +79,7 @@ else {
         throw new Error('Invalid setting')
       db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
     })
-    const kindOf = (k: unknown) => { if (k !== 'task' && k !== 'habit') throw new Error('Invalid kind'); return k }
+    const kindOf = (k: unknown) => { if (k !== 'task' && k !== 'habit' && k !== 'event' && k !== 'journal') throw new Error('Invalid kind'); return k }
     const list = (k: string) => db.prepare('SELECT data FROM items WHERE kind = ?').all(k).map((r) => JSON.parse(String(r.data)))
     ipcMain.handle('items:list', (_e, k: unknown) => list(kindOf(k)))
     ipcMain.handle('items:save', (_e, k: unknown, item: { id?: unknown; title?: unknown }) => {
@@ -87,6 +93,7 @@ else {
 
     app.setAppUserModelId(app.isPackaged ? 'com.paths.app' : process.execPath)
     const sent = new Set<string>()
+    ipcMain.handle('reminder:test', () => { new Notification({ title: 'Paths', body: 'Test reminder: notifications work.' }).show() })
     setInterval(() => {
       try {
         const now = new Date()
@@ -98,8 +105,26 @@ else {
           sent.add(key)
           new Notification({ title: 'Paths', body: `Time for: ${h.title}` }).show()
         }
+        for (const e of list('event')) {
+          const key = `${e.id} ${day} ${time}`
+          if (sent.has(key) || !dueReminder(e, now)) continue
+          sent.add(key)
+          new Notification({ title: e.title, body: [e.start || 'All day', e.location].filter(Boolean).join(', ') }).show()
+        }
       } catch (e) { log(e) }
     }, 20_000)
+    const folder = join(DATA, 'journal')
+    mkdirSync(folder, { recursive: true })
+    protocol.handle('paths-media', (req) => {
+      const name = new URL(req.url).pathname.slice(1)
+      return MEDIA.test(name) ? net.fetch(pathToFileURL(join(folder, name)).toString()) : new Response(null, { status: 404 })
+    })
+    ipcMain.handle('media:save', (_e, bytes: unknown, ext: unknown) => {
+      const name = `${randomUUID()}.${String(ext).toLowerCase()}`
+      if (!(bytes instanceof Uint8Array) || bytes.length > 50_000_000 || !MEDIA.test(name)) throw new Error('Unsupported file')
+      writeFileSync(join(folder, name), bytes)
+      return name
+    })
     createWindow()
     createTray()
   }).catch((e) => { log(e); dialog.showErrorBox('Paths could not start', String(e)); app.quit() })

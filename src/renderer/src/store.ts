@@ -4,6 +4,8 @@ export type Settings = { name: string; photo: string; theme: 'light' | 'dark'; p
 declare global {
   interface Window {
     paths: { getSettings(): Promise<Partial<Settings>>; setSetting(key: string, value: string): Promise<void>
+      testReminder(): Promise<void>
+      saveMedia(bytes: Uint8Array, ext: string): Promise<string>
       list(kind: string): Promise<any[]>; save(kind: string, item: unknown): Promise<void>; remove(kind: string, id: string): Promise<void> }
   }
 }
