@@ -274,8 +274,22 @@ export default function Journal() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-3xl font-bold">Journal</h1>
-        <input type="date" aria-label="Go to date" className="field !w-44" value={entry.date} onChange={(e) => jump(e.target.value)} />
-        <input className="field !w-56" placeholder="Search pages" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {undo && <button className="chip" onClick={() => {
+          const e = latest.current.find((i) => i.id === undo.id) ?? blank(undo.id.slice(4))
+          change({ ...e, photos: [...e.photos, undo.name] }); setUndo(null)
+        }}>Undo remove photo</button>}
+        <div className="relative">
+          <input className="field !w-56" placeholder="Search pages" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQuery('')} />
+          {query && (
+            <div className="float absolute right-0 z-20 mt-2 max-h-72 w-72 overflow-auto rounded-2xl p-2">
+              {written.map((e) => <button key={e.id} className="item" onClick={() => { open(sheets.findIndex((s) => s.entry.id === e.id)); setQuery('') }}>
+                <span className="whitespace-nowrap">{format(parseISO(e.date), 'd MMM yy')}</span><span className="truncate text-(--cb-muted)">{e.text || e.title || 'Photos'}</span></button>)}
+              {!written.length && <p className="p-2">No pages found.</p>}
+            </div>
+          )}
+        </div>
+        <button className="chip" aria-label="Previous page" disabled={index === 0} onClick={() => open(index - 1)}><ChevronLeft size={16} /></button>
+        <button className="chip" aria-label="Next page" disabled={index === sheets.length - 1} onClick={() => open(index + 1)}><ChevronRight size={16} /></button>
       </div>
       {(error || problem) && <p role="alert" className="text-(--cb-down)">{error || problem}</p>}
       <div className="book" onWheel={onWheel}
@@ -286,18 +300,6 @@ export default function Journal() {
           {flip && <PageFlip key={flip.n} width={flip.width} reverse={flip.dir < 0} onLand={() => setFlip((f) => f && { ...f, landed: true })} onDone={() => setFlip(null)}
             front={writingPage(flip.dir > 0 ? flip.from : now, false)} back={leftPage(flip.dir > 0 ? now : flip.from, false)} />}
         </div>
-      </div>
-      <div className="flex items-center justify-center gap-3">
-        <button className="chip" aria-label="Previous page" disabled={index === 0} onClick={() => open(index - 1)}><ChevronLeft size={16} /></button>
-        <span>{format(parseISO(entry.date), 'd MMM yyyy')}{sheet > 0 && `, page ${sheet + 1}`}</span>
-        <button className="chip" aria-label="Next page" disabled={index === sheets.length - 1} onClick={() => open(index + 1)}><ChevronRight size={16} /></button>
-        {undo && <button className="chip" onClick={() => {
-          const e = latest.current.find((i) => i.id === undo.id) ?? blank(undo.id.slice(4))
-          change({ ...e, photos: [...e.photos, undo.name] }); setUndo(null)
-        }}>Undo remove photo</button>}
-      </div>
-      <div className="flex gap-2 overflow-x-auto pb-2">
-        {written.map((e) => <button key={e.id} className={`chip ${e.id === entry.id ? 'chip-on' : ''}`} onClick={() => open(sheets.findIndex((s) => s.entry.id === e.id))}>{format(parseISO(e.date), 'd MMM yy')}</button>)}
       </div>
     </div>
   )
