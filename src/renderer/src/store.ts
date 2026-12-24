@@ -3,6 +3,10 @@ import { create } from 'zustand'
 export type Settings = { name: string; photo: string; theme: 'light' | 'dark'; palette: string }
 declare global {
   interface Window {
+    storage_: {
+      list(): Promise<any[]>; add(files: File[], parent: string): Promise<number>; folder(name: string, parent: string): Promise<void>
+      update(id: string, change: object): Promise<void>; purge(id: string): Promise<void>; open(id: string): Promise<void>
+    }
     paths: { getSettings(): Promise<Partial<Settings>>; setSetting(key: string, value: string): Promise<void>
       testReminder(): Promise<void>
       saveMedia(bytes: Uint8Array, ext: string): Promise<string>

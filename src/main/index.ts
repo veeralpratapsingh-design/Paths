@@ -7,10 +7,12 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { dueReminder } from '../shared/events'
 
+import { registerStorage } from './storage'
+
 const DATA = 'D:\\PathsData'
 const KEYS = ['name', 'photo', 'theme', 'palette']
 const MEDIA = /^[a-f0-9-]{36}\.(jpg|jpeg|png|webp|gif|webm|mp3|wav|m4a|ogg)$/
-protocol.registerSchemesAsPrivileged([{ scheme: 'paths-media', privileges: { standard: true, secure: true, stream: true } }])
+protocol.registerSchemesAsPrivileged([{ scheme: 'paths-media', privileges: { standard: true, secure: true, stream: true } }, { scheme: 'paths-store', privileges: { standard: true, secure: true, stream: true } }])
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let quitting = false
@@ -34,7 +36,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 900, minHeight: 600,
     title: 'Paths', autoHideMenuBar: true, show: false,
-    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true }
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, sandbox: true, plugins: true }
   })
   win.setMenu(null)
   win.once('ready-to-show', show)
@@ -125,6 +127,7 @@ else {
       writeFileSync(join(folder, name), bytes)
       return name
     })
+    registerStorage(db, DATA)
     createWindow()
     createTray()
   }).catch((e) => { log(e); dialog.showErrorBox('Paths could not start', String(e)); app.quit() })
