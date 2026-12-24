@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
-import { addDays, format, parseISO } from 'date-fns'
+import { addDays, format, isValid, parse, parseISO } from 'date-fns'
 import { ChevronLeft, ChevronRight, Plus, Lock, LockOpen, RotateCw } from 'lucide-react'
 import '@fontsource/caveat/600.css'
 import '@fontsource/caveat/700.css'
@@ -30,6 +30,18 @@ function preload(name: string) {
 }
 const MOODS = ['😄 Great', '🙂 Good', '😐 Okay', '😔 Low', '😣 Rough']
 const key = (d: Date) => format(d, 'yyyy-MM-dd')
+// Reads a typed date, day first: 23-12-2026, 23/12, 23 Dec, December 23rd 2026, 2026-12-23, today
+function readDate(text: string) {
+  const t = text.trim().toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g, '$1').replace(/[\s,./-]+/g, ' ')
+  const shift: Record<string, number> = { yesterday: -1, today: 0, tomorrow: 1 }
+  if (t in shift) return key(addDays(new Date(), shift[t]))
+  const forms = ['yyyy M d', 'd M yyyy', 'd MMM yyyy', 'd MMMM yyyy', 'MMM d yyyy', 'MMMM d yyyy', 'd M yy', 'd MMM yy', 'd M', 'd MMM', 'd MMMM', 'MMM d', 'MMMM d']
+  for (const form of forms) {
+    const d = parse(t, form, new Date())
+    if (isValid(d) && d.getFullYear() >= 1900 && d.getFullYear() <= 2200) return key(d)
+  }
+  return ''
+}
 const blank = (date: string): Entry => ({ id: `day-${date}`, title: '', date, text: '', mood: '', photos: [], created: new Date().toISOString() })
 
 export default function Journal() {
@@ -73,6 +85,8 @@ export default function Journal() {
     setAt({ id: entries.find((e) => e.date === date)?.id ?? `day-${date}`, date, sheet: 0 })
   }
   useCtrlN(() => jump(key(new Date())))
+  const target = readDate(query)
+  const goToDate = () => { if (target) { jump(target); setQuery('') } }
 
   function change(e: Entry) {
     if (e.text || e.mood || e.title || e.photos.length || e.more?.some(Boolean)) save(e)
@@ -279,12 +293,13 @@ export default function Journal() {
           change({ ...e, photos: [...e.photos, undo.name] }); setUndo(null)
         }}>Undo remove photo</button>}
         <div className="relative">
-          <input className="field !w-56" placeholder="Search pages" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQuery('')} />
+          <input className="field !w-56" placeholder="Type a date or search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); if (e.key === 'Enter') goToDate() }} />
           {query && (
             <div className="float absolute right-0 z-20 mt-2 max-h-72 w-72 overflow-auto rounded-2xl p-2">
+              {target && <button className="item font-bold" onClick={goToDate}>Open {format(parseISO(target), 'd MMM yyyy')}</button>}
               {written.map((e) => <button key={e.id} className="item" onClick={() => { open(sheets.findIndex((s) => s.entry.id === e.id)); setQuery('') }}>
                 <span className="whitespace-nowrap">{format(parseISO(e.date), 'd MMM yy')}</span><span className="truncate text-(--cb-muted)">{e.text || e.title || 'Photos'}</span></button>)}
-              {!written.length && <p className="p-2">No pages found.</p>}
+              {!written.length && !target && <p className="p-2">No pages found.</p>}
             </div>
           )}
         </div>

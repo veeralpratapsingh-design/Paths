@@ -156,12 +156,5 @@ body{margin:0;background:var(--cb-bg);color:var(--cb-text);font-family:'Urbanist
 .movable:active{cursor:grabbing}
 .strip{will-change:transform}
 
-/* Dark journal: night paper, black leather */
-[data-theme="dark"] .book{background:linear-gradient(90deg,transparent 49%,rgb(0 0 0/.55) 50%,transparent 51%),linear-gradient(150deg,#2c2421,#1b1513 60%,#120e0d)}
-[data-theme="dark"] .side-l{box-shadow:-2px 1px 0 #3a3d4a,-4px 2px 0 #23252f,-6px 3px 0 #3a3d4a,-8px 4px 0 #1b1d25}
-[data-theme="dark"] .side-r{box-shadow:2px 1px 0 #3a3d4a,4px 2px 0 #23252f,6px 3px 0 #3a3d4a,8px 4px 0 #1b1d25}
-[data-theme="dark"] .leaf{background:repeating-radial-gradient(circle at 17% 31%,rgb(255 255 255/.018) 0 1px,transparent 1px 4px),#282b36;color:#e6e2d8}
-[data-theme="dark"] .date{color:#f3ead5}
-[data-theme="dark"] .ink>i{background:#a9b8ff}
-[data-theme="dark"] .print{background:#e4e0d6}
-[data-theme="dark"] .leaf select option{background:#282b36;color:#e6e2d8}
+/* The book keeps its paper colours in dark mode */
+.book{color-scheme:light}
